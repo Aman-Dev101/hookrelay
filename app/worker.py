@@ -1,0 +1,68 @@
+import asyncio
+from datetime import timedelta
+
+import aiohttp
+from sqlalchemy import func, select
+
+from app.database import SessionLocal
+from app.models import Attempt, Event, Receiver
+
+MAX_ATTEMPTS = 5
+
+
+async def claim_events():
+    async with SessionLocal() as session, session.begin():
+        query = (
+            select(Event)
+            .where(Event.status == "pending", Event.next_attempt_at <= func.now())
+            .order_by(Event.next_attempt_at)
+            .limit(10)
+            .with_for_update(skip_locked=True)
+        )
+        events = (await session.scalars(query)).all()
+        for event in events:
+            # Hide from other workers; it returns if this one crashes
+            event.next_attempt_at = func.now() + timedelta(seconds=60)
+    return [event.id for event in events]
+
+
+async def deliver(http, event_id):
+    async with SessionLocal() as session:
+        event = await session.get(Event, event_id)
+        receiver = await session.get(Receiver, event.receiver_id)
+        status_code, error = None, None
+        try:
+            async with http.post(
+                receiver.url, json=event.payload, allow_redirects=False
+            ) as response:
+                status_code = response.status
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            error = type(exc).__name__
+
+        event.attempts += 1
+        if status_code and 200 <= status_code < 300:
+            event.status = "delivered"
+        elif event.attempts >= MAX_ATTEMPTS:
+            event.status = "dead"
+        else:
+            delay = 10 * 2 ** (event.attempts - 1)
+            event.next_attempt_at = func.now() + timedelta(seconds=delay)
+
+        session.add(Attempt(event_id=event.id, status_code=status_code, error=error))
+        await session.commit()
+        print(f"{event.id} -> {event.status} ({status_code or error})")
+
+
+async def main():
+    print("Worker started. Press Ctrl+C to stop.")
+    timeout = aiohttp.ClientTimeout(total=10)
+    async with aiohttp.ClientSession(timeout=timeout) as http:
+        while True:
+            ids = await claim_events()
+            await asyncio.gather(*(deliver(http, i) for i in ids))
+            if not ids:
+                await asyncio.sleep(1)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
