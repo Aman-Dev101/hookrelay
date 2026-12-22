@@ -31,7 +31,12 @@ async def claim_events():
             event.next_attempt_at = func.now() + timedelta(seconds=60)
     return [event.id for event in events]
 
-
+def next_state(attempts, status_code):
+    if status_code and 200 <= status_code < 300:
+        return "delivered", None
+    if attempts >= MAX_ATTEMPTS:
+        return "dead", None
+    return "pending", 10 * 2 ** (attempts - 1)
 async def deliver(http, event_id):
     async with SessionLocal() as session:
         event = await session.get(Event, event_id)
@@ -56,17 +61,14 @@ async def deliver(http, event_id):
                 error = type(exc).__name__
 
         event.attempts += 1
-        if status_code and 200 <= status_code < 300:
-            event.status = "delivered"
-        elif event.attempts >= MAX_ATTEMPTS:
-            event.status = "dead"
-        else:
-            delay = 10 * 2 ** (event.attempts - 1)
+        event.status, delay = next_state(event.attempts, status_code)
+        if delay:
             event.next_attempt_at = func.now() + timedelta(seconds=delay)
 
         session.add(Attempt(event_id=event.id, status_code=status_code, error=error))
         await session.commit()
         print(f"{event.id} -> {event.status} ({status_code or error})")
+
 
 
 async def main():
