@@ -1,13 +1,21 @@
-from uuid import UUID, uuid4
+from contextlib import asynccontextmanager
+from uuid import UUID
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, HttpUrl
 
-app = FastAPI(title="HookRelay")
+from app.database import SessionLocal, engine
+from app.models import Base, Event, Receiver
 
-receivers: dict[UUID, str] = {}
-events: dict[UUID, dict] = {}
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    yield
+
+
+app = FastAPI(title="HookRelay", lifespan=lifespan)
 
 class ReceiverIn(BaseModel):
     url: HttpUrl
@@ -25,15 +33,19 @@ async def health():
 
 @app.post("/receivers", status_code=201)
 async def create_receiver(body: ReceiverIn):
-    receiver_id = uuid4()
-    receivers[receiver_id] = str(body.url)
-    return {"id": receiver_id, "url": str(body.url)}
+    async with SessionLocal() as session:
+        receiver = Receiver(url=str(body.url))
+        session.add(receiver)
+        await session.commit()
+    return {"id": receiver.id, "url": receiver.url}
 
 
 @app.post("/events", status_code=202)
 async def create_event(body: EventIn):
-    if body.receiver_id not in receivers:
-        raise HTTPException(status_code=404, detail="Receiver not found")
-    event_id = uuid4()
-    events[event_id] = {**body.model_dump(), "status": "pending"}
-    return {"id": event_id, "status": "pending"}
+    async with SessionLocal() as session:
+        if await session.get(Receiver, body.receiver_id) is None:
+            raise HTTPException(status_code=404, detail="Receiver not found")
+        event = Event(receiver_id=body.receiver_id, payload=body.payload)
+        session.add(event)
+        await session.commit()
+    return {"id": event.id, "status": event.status}
