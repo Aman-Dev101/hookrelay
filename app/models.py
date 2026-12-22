@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import DateTime, ForeignKey, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+import secrets
 
 
 class Base(DeclarativeBase):
@@ -14,6 +15,7 @@ class Receiver(Base):
     __tablename__ = "receivers"
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     url: Mapped[str]
+    secret: Mapped[str] = mapped_column(default=lambda: secrets.token_hex(32))
 
 
 class Event(Base):

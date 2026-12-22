@@ -6,6 +6,8 @@ from pydantic import BaseModel, HttpUrl
 
 from app.database import SessionLocal, engine
 from app.models import Base, Event, Receiver
+from fastapi import Depends
+from app.security import require_api_key
 
 
 @asynccontextmanager
@@ -19,6 +21,7 @@ app = FastAPI(title="HookRelay", lifespan=lifespan)
 
 class ReceiverIn(BaseModel):
     url: HttpUrl
+    
 
 
 class EventIn(BaseModel):
@@ -30,17 +33,16 @@ class EventIn(BaseModel):
 async def health():
     return {"status": "ok"}
 
-
-@app.post("/receivers", status_code=201)
+@app.post("/receivers", status_code=201, dependencies=[Depends(require_api_key)])
 async def create_receiver(body: ReceiverIn):
     async with SessionLocal() as session:
         receiver = Receiver(url=str(body.url))
         session.add(receiver)
         await session.commit()
-    return {"id": receiver.id, "url": receiver.url}
+    return {"id": receiver.id, "url": receiver.url,"secret": receiver.secret}
 
 
-@app.post("/events", status_code=202)
+@app.post("/events", status_code=202, dependencies=[Depends(require_api_key)])
 async def create_event(body: EventIn):
     async with SessionLocal() as session:
         if await session.get(Receiver, body.receiver_id) is None:

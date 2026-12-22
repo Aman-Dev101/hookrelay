@@ -6,6 +6,12 @@ from sqlalchemy import func, select
 
 from app.database import SessionLocal
 from app.models import Attempt, Event, Receiver
+import json
+import time
+
+from yarl import URL
+
+from app.security import PublicResolver, is_blocked_ip, sign
 
 MAX_ATTEMPTS = 5
 
@@ -31,13 +37,23 @@ async def deliver(http, event_id):
         event = await session.get(Event, event_id)
         receiver = await session.get(Receiver, event.receiver_id)
         status_code, error = None, None
-        try:
-            async with http.post(
-                receiver.url, json=event.payload, allow_redirects=False
-            ) as response:
-                status_code = response.status
-        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
-            error = type(exc).__name__
+        body = json.dumps(event.payload).encode()
+        timestamp = str(int(time.time()))
+        headers = {
+            "Content-Type": "application/json",
+            "X-HookRelay-Timestamp": timestamp,
+            "X-HookRelay-Signature": sign(receiver.secret, timestamp, body),
+        }
+        if is_blocked_ip(URL(receiver.url).host):
+            error = "BlockedAddress"
+        else:
+            try:
+                async with http.post(
+                    receiver.url, data=body, headers=headers, allow_redirects=False
+                ) as response:
+                    status_code = response.status
+            except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                error = type(exc).__name__
 
         event.attempts += 1
         if status_code and 200 <= status_code < 300:
@@ -56,13 +72,12 @@ async def deliver(http, event_id):
 async def main():
     print("Worker started. Press Ctrl+C to stop.")
     timeout = aiohttp.ClientTimeout(total=10)
-    async with aiohttp.ClientSession(timeout=timeout) as http:
+    connector = aiohttp.TCPConnector(resolver=PublicResolver())
+    async with aiohttp.ClientSession(timeout=timeout, connector=connector) as http:
         while True:
             ids = await claim_events()
             await asyncio.gather(*(deliver(http, i) for i in ids))
             if not ids:
-                await asyncio.sleep(1)
-
-
+                await asyncio.sleep(1) 
 if __name__ == "__main__":
     asyncio.run(main())
