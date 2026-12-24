@@ -1,5 +1,8 @@
 from contextlib import asynccontextmanager
 from uuid import UUID
+import asyncio
+import os
+from app import worker
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, HttpUrl
@@ -14,7 +17,12 @@ from app.security import require_api_key
 async def lifespan(app: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    task = None
+    if os.getenv("RUN_WORKER") == "true":
+        task = asyncio.create_task(worker.main())
     yield
+    if task:
+        task.cancel()
 
 
 app = FastAPI(title="HookRelay", lifespan=lifespan)

@@ -3,6 +3,7 @@ from datetime import timedelta
 
 import aiohttp
 from sqlalchemy import func, select
+import logging
 
 from app.database import SessionLocal
 from app.models import Attempt, Event, Receiver
@@ -77,9 +78,13 @@ async def main():
     connector = aiohttp.TCPConnector(resolver=PublicResolver())
     async with aiohttp.ClientSession(timeout=timeout, connector=connector) as http:
         while True:
-            ids = await claim_events()
-            await asyncio.gather(*(deliver(http, i) for i in ids))
+            try:
+                ids = await claim_events()
+                await asyncio.gather(*(deliver(http, i) for i in ids))
+            except Exception:
+                logging.exception("Worker loop failed")
+                ids = []
             if not ids:
-                await asyncio.sleep(1) 
+                await asyncio.sleep(5)
 if __name__ == "__main__":
     asyncio.run(main())

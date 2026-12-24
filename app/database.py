@@ -4,5 +4,5 @@ from dotenv import load_dotenv
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 load_dotenv()
-engine = create_async_engine(os.environ["DATABASE_URL"])
+engine = create_async_engine(os.environ["DATABASE_URL"], pool_pre_ping=True)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
