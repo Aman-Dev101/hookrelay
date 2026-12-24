@@ -2,7 +2,7 @@
 
 A webhook delivery service built with Python. It accepts events through a REST API, delivers them to registered URLs, retries failures and records every attempt.
 
-**Live API docs:** https://YOUR-APP.onrender.com/docs
+**Live API docs:** https://hookrelay-4ny1.onrender.com/docs
 (Free hosting: the first request after a quiet period can take about a minute. Sending requests needs an API key.)
 
 ## Features
