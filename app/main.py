@@ -3,6 +3,7 @@ from uuid import UUID
 import asyncio
 import os
 from app import worker
+from fastapi.responses import RedirectResponse
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, HttpUrl
@@ -59,3 +60,6 @@ async def create_event(body: EventIn):
         session.add(event)
         await session.commit()
     return {"id": event.id, "status": event.status}
+@app.get("/", include_in_schema=False)
+async def root():
+    return RedirectResponse("/docs")
